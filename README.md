@@ -1,20 +1,46 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Spanish Notes
 
-# Run and deploy your AI Studio app
+A React + Vite single-page app for browsing, searching, and studying personal Spanish-learning notes, organized by week and lesson. It's mobile-first and built to be self-hosted.
 
-This contains everything you need to run your app locally.
+## Features
 
-View your app in AI Studio: https://ai.studio/apps/drive/1Ta5qw9_SummjErOLfIUl578zV1zwQljC
+- Documentation-style reading UI over ~44 weeks of notes
+- Search and All / Favorites / Unread filters
+- Progress tracking (read + favorites), saved locally in your browser
+- Tap-to-hear pronunciation via the browser's built-in speech synthesis (no API keys, no cost)
+- Conjugation reference tables
+- Installable as a PWA
 
-## Run Locally
+## Tech stack
 
-**Prerequisites:**  Node.js
+- React 19 + Vite 6 + TypeScript
+- Tailwind and React are loaded from CDNs at runtime (via `index.html`), so no local Tailwind build step
+- Content lives in `src/data.ts`; state persists to `localStorage`
 
+## Run with Docker (recommended)
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+**Prerequisites:** Docker + Docker Compose.
+
+```bash
+docker compose up -d --build
+```
+
+Then open http://localhost:8080.
+
+### How it works
+
+- A multi-stage `Dockerfile` builds the app with Node 22, then serves the static output with nginx.
+- `nginx.conf` handles SPA routing (fallback to `index.html`), asset caching, and gzip.
+- `docker-compose.yml` maps host port `8080` to container port `80`.
+- **Note:** because Tailwind and React load from CDNs, the container needs outbound internet access to render. It is not fully offline/air-gapped.
+
+## Run locally (dev)
+
+**Prerequisites:** Node.js.
+
+```bash
+npm install
+npm run dev
+```
+
+Other scripts: `npm run build` (production build) and `npm run preview` (preview the build).

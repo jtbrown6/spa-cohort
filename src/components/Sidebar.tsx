@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { NoteData } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { NoteData, SidebarFilter } from '../types';
 import { SearchIcon, ChevronRightIcon, BookmarkIcon, CheckCircleIcon, XIcon } from './Icons';
 
 interface SidebarProps {
@@ -10,7 +10,16 @@ interface SidebarProps {
   read: string[];
   isOpen: boolean;
   onClose: () => void;
+  filter: SidebarFilter;
+  onFilterChange: (filter: SidebarFilter) => void;
+  autoFocusSearch: boolean;
 }
+
+const FILTERS: { id: SidebarFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'favorites', label: 'Favorites' },
+  { id: 'unread', label: 'Unread' },
+];
 
 const Sidebar: React.FC<SidebarProps> = ({ 
   notes, 
@@ -19,15 +28,33 @@ const Sidebar: React.FC<SidebarProps> = ({
   favorites, 
   read,
   isOpen,
-  onClose
+  onClose,
+  filter,
+  onFilterChange,
+  autoFocusSearch
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  const filteredNotes = notes.filter(note => 
-    note.title.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    note.subtitle.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    note.content.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  useEffect(() => {
+    if (isOpen && autoFocusSearch) {
+      // Delay so the sidebar transition finishes before focusing.
+      const t = window.setTimeout(() => searchRef.current?.focus(), 150);
+      return () => window.clearTimeout(t);
+    }
+  }, [isOpen, autoFocusSearch]);
+
+  const term = searchTerm.toLowerCase();
+  const filteredNotes = notes.filter(note => {
+    const matchesSearch =
+      note.title.toLowerCase().includes(term) ||
+      note.subtitle.toLowerCase().includes(term) ||
+      note.content.toLowerCase().includes(term);
+    if (!matchesSearch) return false;
+    if (filter === 'favorites') return favorites.includes(note.id);
+    if (filter === 'unread') return !read.includes(note.id);
+    return true;
+  });
 
   return (
     <>
@@ -41,25 +68,26 @@ const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Sidebar Container */}
       <aside className={`
-        fixed inset-y-0 left-0 z-30 w-72 bg-white border-r border-gray-200 flex flex-col transition-transform duration-300 ease-in-out
+        fixed inset-y-0 left-0 z-30 w-72 max-w-[85vw] bg-white border-r border-gray-200 flex flex-col transition-transform duration-300 ease-in-out
         ${isOpen ? 'translate-x-0' : '-translate-x-full'}
-        md:relative md:translate-x-0
+        md:relative md:translate-x-0 md:max-w-none
       `}>
         {/* Header */}
-        <div className="p-4 border-b border-gray-200 flex justify-between items-center bg-brand-50">
+        <div className="p-4 border-b border-gray-200 flex justify-between items-center bg-brand-50 safe-top">
           <div>
             <h1 className="text-xl font-bold text-brand-900">Spanish Notes</h1>
             <p className="text-xs text-brand-600 font-medium">Reimagined v2</p>
           </div>
-          <button onClick={onClose} className="md:hidden text-gray-500">
+          <button onClick={onClose} className="md:hidden text-gray-500" aria-label="Close menu">
             <XIcon className="w-6 h-6" />
           </button>
         </div>
 
         {/* Search */}
-        <div className="p-4">
+        <div className="px-4 pt-4">
           <div className="relative">
             <input
+              ref={searchRef}
               type="text"
               placeholder="Search notes..."
               className="w-full pl-9 pr-4 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all"
@@ -70,11 +98,34 @@ const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
+        {/* Filter chips */}
+        <div className="px-4 py-3 flex gap-2">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => onFilterChange(f.id)}
+              className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                filter === f.id
+                  ? 'bg-brand-600 border-brand-600 text-white'
+                  : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
         {/* Navigation List */}
         <nav className="flex-1 overflow-y-auto px-3 pb-4 space-y-1">
           {filteredNotes.length === 0 ? (
             <div className="text-center py-8 text-gray-500 text-sm">
-              No notes found matching "{searchTerm}"
+              {searchTerm
+                ? `No notes found matching "${searchTerm}"`
+                : filter === 'favorites'
+                ? 'No favorites yet'
+                : filter === 'unread'
+                ? 'All notes are read'
+                : 'No notes found'}
             </div>
           ) : (
             filteredNotes.map((note) => {

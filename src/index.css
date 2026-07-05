@@ -1,0 +1,63 @@
+:root {
+  --bottom-nav-height: 4rem;
+}
+
+html,
+body {
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Smooth momentum scrolling on iOS */
+.overflow-y-auto {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Respect device safe areas (notches, home indicator) */
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Comfortable tap targets on touch devices */
+@media (pointer: coarse) {
+  button,
+  a,
+  [role='button'] {
+    min-height: 44px;
+  }
+}
+
+/* Tap-to-hear feedback */
+.tts-speakable {
+  cursor: pointer;
+  border-radius: 0.25rem;
+  transition: background-color 150ms ease;
+}
+@media (hover: hover) {
+  .tts-speakable:hover {
+    background-color: rgb(239 246 255); /* brand-50 */
+  }
+}
+.tts-active {
+  background-color: rgb(219 234 254) !important; /* brand-100 */
+  animation: ttsPulse 600ms ease;
+}
+@keyframes ttsPulse {
+  0% {
+    background-color: rgb(191 219 254); /* brand-200 */
+  }
+  100% {
+    background-color: rgb(219 234 254); /* brand-100 */
+  }
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
