@@ -79,6 +79,13 @@ const NoteView: React.FC<NoteViewProps> = ({
               [&>ol]:list-decimal [&>ol]:pl-6 [&>ol]:space-y-2 [&>ol]:mb-6 [&>ol]:text-gray-700
               [&_li]:pl-1
               [&_li>ul]:mt-2 [&_li>ol]:mt-2
+              [&_table]:w-full [&_table]:my-6 [&_table]:border-collapse [&_table]:text-sm [&_table]:overflow-hidden [&_table]:rounded-lg [&_table]:ring-1 [&_table]:ring-gray-200
+              [&_thead_th]:bg-gray-50 [&_thead_th]:font-semibold [&_thead_th]:text-gray-700
+              [&_th]:border [&_th]:border-gray-200 [&_th]:px-4 [&_th]:py-2 [&_th]:text-left [&_th]:align-top
+              [&_td]:border [&_td]:border-gray-200 [&_td]:px-4 [&_td]:py-2 [&_td]:text-gray-700 [&_td]:align-top
+              [&_tbody_tr:nth-child(even)]:bg-gray-50/50
+              [&_td:first-child]:font-semibold [&_td:first-child]:text-gray-900 [&_td:first-child]:bg-gray-50/70
+              [&_table_strong]:font-bold [&_table_strong]:text-brand-700
             "
             dangerouslySetInnerHTML={{ __html: note.content }} 
           />

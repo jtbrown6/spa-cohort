@@ -1,0 +1,10 @@
+services:
+  spanish-notes:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: spanish-notes:latest
+    container_name: spanish-notes
+    ports:
+      - "8080:80"
+    restart: unless-stopped
