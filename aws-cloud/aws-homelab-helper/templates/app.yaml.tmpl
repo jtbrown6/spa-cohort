@@ -1,0 +1,276 @@
+# =============================================================================
+# Golden-path application manifest for the single-node k3s homelab.
+#
+# This is a TEMPLATE. It uses ${VAR} placeholders that are substituted with
+# `envsubst` (see templates/README.md). Source templates/.env first.
+#
+# It is intentionally internally consistent (correct StorageClass, matching
+# secret names, first-level hostname, IRSA namespace) so it avoids the issues
+# documented in start-here/02-writing-manifests.md.
+#
+# Two-tier shape (frontend nginx + backend API). Delete the frontend section
+# if your app is API-only; delete the PVC + volume bits if it is stateless.
+# =============================================================================
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${NAMESPACE}
+---
+# ServiceAccount wired to the app IRSA role so pods can assume k3s-app-role.
+# Namespace MUST be one the role trusts: default / production / staging.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${APP_NAME}-sa
+  namespace: ${NAMESPACE}
+  annotations:
+    eks.amazonaws.com/role-arn: ${APP_ROLE_ARN}
+---
+# Tells External Secrets how to reach AWS Secrets Manager using the SA's IRSA token.
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: aws-secretsmanager
+  namespace: ${NAMESPACE}
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: ${AWS_REGION}
+      auth:
+        jwt:
+          serviceAccountRef:
+            name: ${APP_NAME}-sa
+---
+# Pulls a secret from Secrets Manager (under the k3s/ prefix) into a K8s Secret.
+# IMPORTANT: target.name below is the Secret name the Deployment references.
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: ${APP_NAME}-secrets
+  namespace: ${NAMESPACE}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secretsmanager
+    kind: SecretStore
+  target:
+    name: ${APP_NAME}-secrets
+    creationPolicy: Owner
+  data:
+  - secretKey: ${SECRET_KEY}                 # key name inside the K8s Secret
+    remoteRef:
+      key: ${AWS_SECRET_ID}                  # e.g. k3s/openai-api-key
+---
+# Persistent storage (delete this whole block if your app is stateless).
+# gp3 is the only StorageClass. RWO + single node => keep replicas at 1.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ${APP_NAME}-data
+  namespace: ${NAMESPACE}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ${STORAGE_CLASS}
+  resources:
+    requests:
+      storage: ${PVC_SIZE}
+---
+# Nginx config for the frontend (routing + health). Edit to taste.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${APP_NAME}-nginx-config
+  namespace: ${NAMESPACE}
+data:
+  default.conf: |
+    server {
+        listen ${FRONTEND_CONTAINER_PORT};
+        server_name _;
+
+        location / {
+            root /usr/share/nginx/html;
+            try_files $uri $uri/ /index.html;
+        }
+
+        # Proxy API calls to the backend ClusterIP service.
+        location /api/ {
+            proxy_pass http://${APP_NAME}-backend.${NAMESPACE}.svc.cluster.local:${BACKEND_CONTAINER_PORT};
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            client_max_body_size 10M;
+        }
+
+        location /health {
+            access_log off;
+            return 200 "healthy\n";
+            add_header Content-Type text/plain;
+        }
+    }
+---
+# Backend Deployment. replicas: 1 because it mounts an RWO PVC on a single node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${APP_NAME}-backend
+  namespace: ${NAMESPACE}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${APP_NAME}-backend
+  template:
+    metadata:
+      labels:
+        app: ${APP_NAME}-backend
+    spec:
+      nodeSelector:
+        node-role.kubernetes.io/worker: "true"
+      serviceAccountName: ${APP_NAME}-sa
+      containers:
+      - name: backend
+        image: ${BACKEND_IMAGE}
+        ports:
+        - containerPort: ${BACKEND_CONTAINER_PORT}
+        env:
+        - name: NODE_ENV
+          value: "production"
+        - name: PORT
+          value: "${BACKEND_CONTAINER_PORT}"
+        # Secret injected from the K8s Secret created by the ExternalSecret above.
+        - name: ${SECRET_ENV_VAR}
+          valueFrom:
+            secretKeyRef:
+              name: ${APP_NAME}-secrets
+              key: ${SECRET_KEY}
+        resources:
+          requests:
+            memory: "${BACKEND_MEM_REQUEST}"
+            cpu: "${BACKEND_CPU_REQUEST}"
+          limits:
+            memory: "${BACKEND_MEM_LIMIT}"
+            cpu: "${BACKEND_CPU_LIMIT}"
+        livenessProbe:
+          httpGet:
+            path: ${BACKEND_HEALTH_PATH}
+            port: ${BACKEND_CONTAINER_PORT}
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: ${BACKEND_HEALTH_PATH}
+            port: ${BACKEND_CONTAINER_PORT}
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        volumeMounts:
+        - name: data
+          mountPath: ${BACKEND_DATA_MOUNT}
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: ${APP_NAME}-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${APP_NAME}-backend
+  namespace: ${NAMESPACE}
+spec:
+  type: ClusterIP
+  selector:
+    app: ${APP_NAME}-backend
+  ports:
+  - port: ${BACKEND_CONTAINER_PORT}
+    targetPort: ${BACKEND_CONTAINER_PORT}
+---
+# Frontend Deployment (nginx serving static assets + proxying /api).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${APP_NAME}-frontend
+  namespace: ${NAMESPACE}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${APP_NAME}-frontend
+  template:
+    metadata:
+      labels:
+        app: ${APP_NAME}-frontend
+    spec:
+      nodeSelector:
+        node-role.kubernetes.io/worker: "true"
+      containers:
+      - name: nginx
+        image: ${FRONTEND_IMAGE}
+        ports:
+        - containerPort: ${FRONTEND_CONTAINER_PORT}
+        resources:
+          requests:
+            memory: "${FRONTEND_MEM_REQUEST}"
+            cpu: "${FRONTEND_CPU_REQUEST}"
+          limits:
+            memory: "${FRONTEND_MEM_LIMIT}"
+            cpu: "${FRONTEND_CPU_LIMIT}"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: ${FRONTEND_CONTAINER_PORT}
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: ${FRONTEND_CONTAINER_PORT}
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        volumeMounts:
+        - name: nginx-config
+          mountPath: /etc/nginx/conf.d
+          readOnly: true
+      volumes:
+      - name: nginx-config
+        configMap:
+          name: ${APP_NAME}-nginx-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${APP_NAME}-frontend
+  namespace: ${NAMESPACE}
+spec:
+  type: ClusterIP
+  selector:
+    app: ${APP_NAME}-frontend
+  ports:
+  - port: 80
+    targetPort: ${FRONTEND_CONTAINER_PORT}
+---
+# Public entrypoint. Host MUST be a first-level *.komebacklabs.com name that is
+# NOT reserved by Cloudflare Zero Trust (see start-here/reference.md).
+# No TLS config here — Cloudflare terminates TLS at the edge.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${APP_NAME}-ingress
+  namespace: ${NAMESPACE}
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: ${APP_HOSTNAME}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: ${APP_NAME}-frontend
+            port:
+              number: 80
